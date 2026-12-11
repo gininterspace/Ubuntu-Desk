@@ -45,6 +45,9 @@ sdbus = dependency('libsystemd', required: get_option('post'))
 if sdbus.found()
   add_project_arguments('-DDESK_HAVE_POST=1', language: 'c')
 endif
+# the engines an input method goes round (src/ime.c): ibus keeps the list
+# in GSettings, and glib is in already, with pangocairo
+gio = dependency('gio-2.0', required: get_option('post'))
 wayland_scanner = find_program('wayland-scanner')
 wlroots = dependency('wlroots-0.18', required: false)
 if not wlroots.found()
@@ -296,7 +299,7 @@ if sdbus.found()
   # one), and what is playing (MPRIS), for the clock's MEDIA page; and
   # programs asking the screen saver's name for the screen to stay lit
   wm_sources += ['src/tray.c', 'src/ime.c', 'src/media.c', 'src/saver.c']
-  wm_deps += sdbus
+  wm_deps += [sdbus, gio]
 endif
 
 executable('desk',

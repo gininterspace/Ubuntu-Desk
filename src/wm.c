@@ -6183,6 +6183,11 @@ static void cal_tick(struct desk_server *server)
 #ifndef DESK_HAVE_POST
 /* Built without the bus, there is no input method to type through: the
  * binder types the keys itself. */
+bool desk_ime_switch(void)
+{
+	return false;
+}
+
 bool desk_ime_typing_begin(const struct desk_ime_typing *t)
 {
 	(void)t;
@@ -11674,6 +11679,29 @@ static bool view_app_id(const struct desk_toplevel *view, char *out, size_t n)
 	}
 	desk_apps_release(l);
 	return app != NULL;
+}
+
+/* Whether two windows are of one program: by their desktop files' ids,
+ * else by what the windows call themselves (a program with no desktop
+ * file still keeps one name for all its windows). */
+static bool view_same_app(const struct desk_toplevel *a, const struct desk_toplevel *b)
+{
+	char ia[96], ib[96];
+	bool ka = view_app_id(a, ia, sizeof ia), kb = view_app_id(b, ib, sizeof ib);
+	if (ka || kb) {
+		return ka && kb && strcmp(ia, ib) == 0;
+	}
+	const char *sa = a->xdg_toplevel ? a->xdg_toplevel->app_id : NULL;
+	const char *sb = b->xdg_toplevel ? b->xdg_toplevel->app_id : NULL;
+#ifdef DESK_HAVE_XWAYLAND
+	if (!sa && a->xsurface) {
+		sa = a->xsurface->class;
+	}
+	if (!sb && b->xsurface) {
+		sb = b->xsurface->class;
+	}
+#endif
+	return sa && sb && strcmp(sa, sb) == 0;
 }
 
 /* The session the process behind a window is in, or 0. */
@@ -18654,9 +18682,11 @@ static void clock_publish(struct desk_server *server)
 		st.year = otm.tm_year + 1900;
 	}
 #ifdef DESK_HAVE_POST
-	/* the input method is shown in the tray (its own item), not here */
-	st.ime[0] = '\0';
 	desk_media_read(&st.media, st.now);
+	/* the input method's mark, on the clock: the tray's own item of it does
+	 * not come up everywhere, and the switch (Super+Space) deserves a look
+	 * at what it has gone to */
+	snprintf(st.ime, sizeof st.ime, "%s", desk_ime_label());
 #endif
 	desk_clock_set(&st);
 	clock_repaint(server);
@@ -21434,6 +21464,28 @@ static void desk_switch_application(struct desk_server *server)
 	}
 }
 
+/* Alt+`, as Ubuntu's: the windows of the one program only -- several
+ * browser profiles at once, say -- gone round as Super+Tab goes round them
+ * all; the rest of the desk left where it lies. With nothing having the
+ * keys, it is as Super+Tab is. */
+static void desk_switch_windows_of_app(struct desk_server *server)
+{
+	struct desk_toplevel *current = view_of_surface(server,
+		server->seat->keyboard_state.focused_surface);
+	if (!current) {
+		desk_switch_application(server);
+		return;
+	}
+	struct desk_toplevel *next;
+	wl_list_for_each_reverse(next, &server->toplevels, link) {
+		if (next != current && next->scene_tree && !next->unmanaged
+			&& view_takes_keys(next) && view_same_app(current, next)) {
+			switch_to(server, current, next);
+			return;
+		}
+	}
+}
+
 /* ---- Alt+Tab: the windows spread out over the desk ---------------------
  *
  * Alt+Tab, held: every window -- the folded ones too -- spread out over
@@ -22209,6 +22261,14 @@ static bool handle_keybinding(struct desk_server *server, xkb_keysym_t sym, uint
 			? -1 : 1);
 		return true;
 	}
+	/* Alt+`, as Ubuntu's: round the windows of the one program the one with
+	 * the keys belongs to -- a compositor shortcut as Alt+Tab is, even when
+	 * a game has focus */
+	if ((mods & WLR_MODIFIER_ALT)
+		&& (sym == XKB_KEY_grave || sym == XKB_KEY_dead_grave)) {
+		desk_switch_windows_of_app(server);
+		return true;
+	}
 	if (card_keys(server, sym)) {
 		return true;
 	}
@@ -22312,6 +22372,11 @@ static bool handle_keybinding(struct desk_server *server, xkb_keysym_t sym, uint
 		case XKB_KEY_Tab:
 			desk_switch_application(server);
 			return true;
+		case XKB_KEY_space:
+			/* Super+Space, as other desks switch the input method's engine
+			 * with: the desk does it, the panel not hearing the key from a
+			 * Wayland window. With none of IBus, the key goes on. */
+			return desk_ime_switch();
 		case XKB_KEY_f:
 		case XKB_KEY_F:
 			/* Super+F gives games without a fullscreen setting one anyway. */
@@ -35280,6 +35345,7 @@ static void usage(const char *argv0)
 		"  Super+Q         close window\n"
 		"  Super/Alt+Esc   quit\n"
 		"  Alt+Tab (held)  the windows spread out to choose from\n"
+		"  Alt+`           the windows of the one program\n"
 		"  Super+Tab       cycle windows\n"
 		"  Super+F         whole screen / back\n"
 		"  Super+Left/Right  left / right half of the screen, again: back\n"

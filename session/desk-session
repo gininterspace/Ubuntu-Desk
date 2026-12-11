@@ -7,6 +7,45 @@ export XDG_SESSION_DESKTOP=DEsk
 export XDG_CURRENT_DESKTOP="${XDG_CURRENT_DESKTOP:-DEsk}"
 export DESKTOP_SESSION=DEsk
 
+# --- GPU choice (a 34" screen on the NVIDIA HDMI port) ---------------------
+# Re-decided at every login: an external screen on the NVIDIA card gets
+# NVIDIA rendering -- smooth on the big screen; the laptop panel stays
+# dark, for NVIDIA cannot drive it (eDP-1), and the pointer is drawn in
+# software, for NVIDIA cannot do a hardware cursor here either. Otherwise
+# -- no external screen, or one on Intel -- DEsk is left to Intel, which
+# drives the laptop panel directly, and another screen extends as usual.
+# To choose by hand, delete this block.
+ext_nv=
+for s in /sys/class/drm/card*-*/status; do
+	conn=${s%/status}
+	conn=${conn##*/}
+	case "$conn" in
+	*-eDP-*|*-LVDS-*|*-DSI-*|*-Writeback-*|*-Virtual-*) continue ;;
+	esac
+	[ "$(cat "$s" 2>/dev/null)" = connected ] || continue
+	drv=$(readlink -f "/sys/class/drm/${conn%%-*}/device/driver" 2>/dev/null)
+	case "${drv##*/}" in nvidia*) ext_nv=1 ;; esac
+done
+if [ -n "$ext_nv" ]; then
+	nv=
+	intel=
+	for c in /sys/class/drm/card*/; do
+		c=${c%/}
+		c=${c##*/}
+		case "$c" in *-*) continue ;; esac
+		drv=$(readlink -f "/sys/class/drm/$c/device/driver" 2>/dev/null)
+		case "${drv##*/}" in
+		nvidia*) [ -n "$nv" ] || nv=/dev/dri/$c ;;
+		i915|xe) [ -n "$intel" ] || intel=/dev/dri/$c ;;
+		esac
+	done
+	if [ -n "$nv" ]; then
+		export WLR_DRM_DEVICES=${nv}${intel:+:$intel}
+		export WLR_NO_HARDWARE_CURSORS=1
+	fi
+fi
+# --- end GPU choice ---
+
 # Its own directory on PATH: installed where a display manager does not
 # look (/opt/desk/bin, say), it still finds desk, desk-session-helper and
 # the rest that came with it. A display manager runs it by its full path,

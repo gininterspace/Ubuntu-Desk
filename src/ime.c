@@ -20,6 +20,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <gio/gio.h>
 #include <systemd/sd-bus.h>
 #include <wayland-server-core.h>
 
@@ -109,6 +110,8 @@ static void label_from_name(const char *name, char *out, size_t n)
 
 /* ---- IBus ------------------------------------------------------- */
 
+static char g_engine[96];   /* the engine in use, by its name ("Unikey") */
+
 static void ibus_drop(void)
 {
 	ic_forget();
@@ -157,6 +160,9 @@ static int on_engine(sd_bus_message *m, void *user, sd_bus_error *err)
 	/* the type name, then what is attached, then name and the rest */
 	if (sd_bus_message_read(m, "s", &s) >= 0 && sd_bus_message_skip(m, "a{sv}") >= 0
 		&& sd_bus_message_read(m, "s", &name) >= 0) {
+		if (name && *name) {
+			str_copy(g_engine, sizeof g_engine, name);
+		}
 		const char *skip[7];
 		uint32_t rank = 0;
 		const char *hotkeys = NULL;
@@ -191,6 +197,41 @@ static int on_engine_changed(sd_bus_message *m, void *user, sd_bus_error *err)
 	(void)err;
 	ibus_ask();
 	return 0;
+}
+
+/* Super+Space, as other desks switch engines with: the next of the engines
+ * to go round, and past the last, back to the first. The list is read from
+ * GSettings (general, preload-engines), as the daemon itself reads it --
+ * the input method's own panel cannot hear the key from a Wayland window,
+ * only from one of X, so the desk switches the engine itself. False with
+ * no IBus, and the key goes on to the window. */
+bool desk_ime_switch(void)
+{
+	if (!g_ibus) {
+		return false;
+	}
+	GSettings *s = g_settings_new("org.freedesktop.ibus.general");
+	gchar **list = g_settings_get_strv(s, "preload-engines");
+	g_object_unref(s);
+	char first[96] = { 0 }, next[96] = { 0 };
+	for (gchar **p = list; *p; p++) {
+		if (!first[0]) {
+			str_copy(first, sizeof first, *p);
+		}
+		if (strcmp(*p, g_engine) == 0) {
+			if (*++p) {
+				str_copy(next, sizeof next, *p);
+			}
+			break;
+		}
+	}
+	g_strfreev(list);
+	const char *to = next[0] ? next : first;
+	if (!to[0] || strcmp(to, g_engine) == 0) {
+		return true;
+	}
+	return sd_bus_call_method_async(g_ibus, NULL, "org.freedesktop.IBus", "/org/freedesktop/IBus",
+		"org.freedesktop.IBus", "SetGlobalEngine", NULL, NULL, "s", to) >= 0;
 }
 
 static int ibus_ready(int fd, uint32_t mask, void *data)
@@ -738,6 +779,13 @@ void desk_ime_finish(void)
 		sd_bus_flush_close_unref(g_session);
 		g_session = NULL;
 	}
+}
+
+/* The mark of the engine on now ("あ", "US", "UN"), for the clock, or an
+ * empty string with none. */
+const char *desk_ime_label(void)
+{
+	return g_label;
 }
 
 void desk_ime_tick(void)

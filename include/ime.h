@@ -15,6 +15,13 @@ bool desk_ime_init(struct wl_event_loop *loop, void (*changed)(void *user), void
 void desk_ime_finish(void);
 /* Once a second or so: finds IBus again if it went away, asks fcitx5. */
 void desk_ime_tick(void);
+/* The mark of the engine on now ("あ" with Mozc's kana on, "A" with it off,
+ * "UN" Unikey), or an empty string with none. */
+const char *desk_ime_label(void);
+/* Super+Space: to the next engine of IBus's list to go round
+ * (preload-engines), as the input method's own panel would -- but cannot
+ * from a Wayland window, so the desk switches it. False with no IBus. */
+bool desk_ime_switch(void);
 
 /* Typing into something DEsk draws itself (the calendar's notes), through
  * the input method: the keys go to IBus, and back come the text written
